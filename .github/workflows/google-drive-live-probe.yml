@@ -6,6 +6,7 @@ on:
     branches:
       - drive/oauth-restartable-download
     paths:
+      - .github/actions/drive-live-oauth/**
       - .github/workflows/google-drive-live-probe.yml
 
 permissions:
@@ -38,47 +39,7 @@ jobs:
           printf '%s\n' 'PASS: google-drive-live contains client id, client secret, and refresh token.'
 
       - name: Refresh access token without secrets in argv
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          id_file="$RUNNER_TEMP/client-id"
-          secret_file="$RUNNER_TEMP/client-secret"
-          refresh_file="$RUNNER_TEMP/refresh-token"
-          token_config="$RUNNER_TEMP/token.curl"
-          token_response="$RUNNER_TEMP/token.json"
-
-          printf '%s' "$GOOGLE_OAUTH_CLIENT_ID" > "$id_file"
-          printf '%s' "$GOOGLE_OAUTH_CLIENT_SECRET" > "$secret_file"
-          printf '%s' "$GOOGLE_DRIVE_REFRESH_TOKEN" > "$refresh_file"
-
-          cat > "$token_config" <<EOF
-          url = "https://oauth2.googleapis.com/token"
-          request = "POST"
-          silent
-          show-error
-          fail-with-body
-          header = "Content-Type: application/x-www-form-urlencoded"
-          data-urlencode = "client_id@$id_file"
-          data-urlencode = "client_secret@$secret_file"
-          data-urlencode = "refresh_token@$refresh_file"
-          data = "grant_type=refresh_token"
-          output = "$token_response"
-          EOF
-
-          curl --config "$token_config"
-
-          jq -e '.access_token | strings | select(length > 0)' "$token_response" >/dev/null
-          jq -e '.token_type | ascii_downcase == "bearer"' "$token_response" >/dev/null
-
-          access_token="$(jq -r '.access_token' "$token_response")"
-          drive_config="$RUNNER_TEMP/drive.curl"
-          printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$drive_config"
-          chmod 600 "$drive_config"
-          unset access_token
-
-          printf 'DRIVE_CURL_CONFIG=%s\n' "$drive_config" >> "$GITHUB_ENV"
-          printf '%s\n' 'PASS: refresh token exchanged for a temporary access token.'
+        uses: ./.github/actions/drive-live-oauth
 
       - name: Probe Drive API and report exact provider error
         shell: bash

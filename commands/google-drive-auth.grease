@@ -333,8 +333,7 @@ write_form_pair() {
 
 token_error() {
     error_file=$1
-    error_code=$(jq -r '.error // "unknown_error" | if type == "string" then . else "unknown_error" end' "$error_file" 2>/dev/null || printf '%s' unknown_error)
-    case $error_code in *[!A-Za-z0-9._-]*) error_code=unknown_error ;; esac
+    error_code=$(jq -rs 'select(length == 1) | .[0].error | strings' "$error_file" 2>/dev/null || printf '%s' unknown_error)
     rm -rf -- "$(dirname -- "$error_file")"
     case $error_code in
         invalid_grant)
@@ -346,8 +345,11 @@ token_error() {
         invalid_scope)
             runtime_fail 'Google rejected the requested Drive OAuth scope set'
             ;;
-        *)
+        access_denied|admin_policy_enforced|invalid_request|server_error|temporarily_unavailable|unauthorized_client|unsupported_grant_type)
             runtime_fail "Google OAuth token request failed: $error_code"
+            ;;
+        *)
+            runtime_fail 'Google OAuth token request failed: unknown_error'
             ;;
     esac
 }
