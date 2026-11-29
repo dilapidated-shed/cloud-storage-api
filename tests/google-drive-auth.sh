@@ -59,8 +59,8 @@ if grep -F 'grant_type=authorization_code' "$form" >/dev/null; then
     fi
     printf '%s' 200
 elif grep -F 'grant_type=refresh_token' "$form" >/dev/null; then
-    if [ "${FAKE_REFRESH_ERROR:-}" = invalid_grant ]; then
-        printf '%s\n' '{"error":"invalid_grant","error_description":"revoked"}' > "$output"
+    if [ -n "${FAKE_REFRESH_ERROR:-}" ]; then
+        printf '{"error":"%s","error_description":"PRIVATE_DIAGNOSTIC_MARKER"}\n' "$FAKE_REFRESH_ERROR" > "$output"
         printf '%s' 400
         exit 22
     fi
@@ -195,6 +195,21 @@ then
 fi
 unset FAKE_REFRESH_ERROR
 grep -F 'run authorize again' "$temporary/revoked.err" >/dev/null
+
+FAKE_REFRESH_ERROR=PRIVATE_ERROR_MARKER
+export FAKE_REFRESH_ERROR
+if common_env curl-config "$credential" "$temporary/unknown.curl" --force-refresh \
+    >/dev/null 2>"$temporary/unknown.err"
+then
+    printf '%s\n' 'unknown refresh error unexpectedly succeeded' >&2
+    exit 1
+fi
+unset FAKE_REFRESH_ERROR
+grep -F 'unknown_error' "$temporary/unknown.err" >/dev/null
+if grep -E 'PRIVATE_(ERROR|DIAGNOSTIC)_MARKER' "$temporary/revoked.err" "$temporary/unknown.err" >/dev/null; then
+    printf '%s\n' 'OAuth status printed a private provider value' >&2
+    exit 1
+fi
 
 wrong_credential=$temporary/config/wrong-scope.credentials
 common_env init "$client_json" "$wrong_credential" >/dev/null

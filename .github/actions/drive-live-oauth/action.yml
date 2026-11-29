@@ -1,0 +1,67 @@
+name: Refresh the live Drive credential
+description: Exchange a Google OAuth refresh token and log only known error classes
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DRIVE_OAUTH_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        umask 077
+        exchange="$(mktemp -d "$RUNNER_TEMP/drive-token.XXXXXXXX")"
+        trap 'rm -rf -- "$exchange"' EXIT
+
+        printf '%s' "$GOOGLE_OAUTH_CLIENT_ID" > "$exchange/client-id"
+        printf '%s' "$GOOGLE_OAUTH_CLIENT_SECRET" > "$exchange/client-secret"
+        printf '%s' "$GOOGLE_DRIVE_REFRESH_TOKEN" > "$exchange/refresh-token"
+
+        cat > "$exchange/token.curl" <<EOF_CURL
+        url = "https://oauth2.googleapis.com/token"
+        request = "POST"
+        silent
+        fail-with-body
+        header = "Content-Type: application/x-www-form-urlencoded"
+        data-urlencode = "client_id@$exchange/client-id"
+        data-urlencode = "client_secret@$exchange/client-secret"
+        data-urlencode = "refresh_token@$exchange/refresh-token"
+        data = "grant_type=refresh_token"
+        output = "$exchange/token.json"
+        EOF_CURL
+
+        curl_exit=0
+        status="$(curl --disable --config "$exchange/token.curl" --write-out '%{http_code}' \
+          2>"$exchange/curl.stderr")" || curl_exit=$?
+        if [ "$curl_exit" -ne 0 ] && [ "$curl_exit" -ne 22 ]; then
+          printf 'oauth_error=transport_error curl_exit=%s\n' "$curl_exit" >&2
+          exit 1
+        fi
+        case "$status" in
+          [1-5][0-9][0-9]) ;;
+          *)
+            printf '%s\n' 'oauth_error=missing_http_status' >&2
+            exit 1
+            ;;
+        esac
+
+        if [ "$status" != 200 ] || [ "$curl_exit" -ne 0 ]; then
+          error="$(jq -rsf "$DRIVE_OAUTH_ACTION_PATH/error-code.jq" "$exchange/token.json" \
+            2>/dev/null)" || error=unknown_error
+          printf 'oauth_http_status=%s oauth_error=%s\n' "$status" "$error" >&2
+          exit 1
+        fi
+
+        if ! access_token="$(jq -ers '
+          select(length == 1) | .[0]
+          | select(.token_type | ascii_downcase == "bearer")
+          | .access_token | strings | select(test("^[A-Za-z0-9._~+/-]+=*\\z"))
+        ' "$exchange/token.json" 2>/dev/null)"; then
+          printf '%s\n' 'oauth_http_status=200 oauth_error=invalid_token_response' >&2
+          exit 1
+        fi
+
+        drive_config="$(mktemp "$RUNNER_TEMP/drive-curl.XXXXXXXX")"
+        printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$drive_config"
+        unset access_token
+        printf 'DRIVE_CURL_CONFIG=%s\n' "$drive_config" >> "$GITHUB_ENV"
+        printf '%s\n' 'PASS: access token refreshed.'
