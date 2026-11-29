@@ -166,6 +166,15 @@ refreshed_config=$temporary/refreshed.curl
 common_env curl-config "$credential" "$refreshed_config"
 grep -F 'Authorization: Bearer ACCESS_REFRESHED' "$refreshed_config" >/dev/null
 grep -F 'access_token=ACCESS_REFRESHED' "$credential" >/dev/null
+token_file=$temporary/client.token
+common_env token-file "$credential" "$token_file" > "$temporary/token.stdout"
+[ ! -s "$temporary/token.stdout" ]
+[ "$(stat -c %a "$token_file")" = 600 ]
+grep -Fx 'ACCESS_REFRESHED' "$token_file" >/dev/null
+if common_env token-file "$credential" "$token_file" > "$temporary/token.stdout" 2>&1; then
+    echo 'token-file replaced an existing destination' >&2
+    exit 1
+fi
 refreshed_form_count=$(wc -l < "$form_log" | tr -d '[:space:]')
 [ "$refreshed_form_count" -gt "$initial_form_count" ]
 

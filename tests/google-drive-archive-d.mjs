@@ -64,13 +64,21 @@ run(rawUpload(), /does not match the request and source bytes/, {
 assert.ok(requests().slice(beforeMismatches).every(value => value.method === 'GET'));
 
 const clean = fixture('exact.bin');
-const receipt = run(publish(clean));
+const beforeDigestRejection = requests().length;
+run([...publish(clean), '--sha256', '0'.repeat(64)], /expected SHA-256/);
+assert.equal(requests().length, beforeDigestRejection);
+assert.equal(fs.existsSync(clean.state), false);
+const receipt = run([...publish(clean), '--sha256', sha256(input)]);
 assert.equal(receipt.version, '1');
 assert.equal(receipt.parent, 'PRIVATE');
 assert.equal(receipt.sha256, sha256(input));
 assert.equal(fs.statSync(clean.state).mode & 0o777, 0o600);
 assert.deepEqual(run(publish(clean)), receipt);
 assert.equal(uploadPosts(receipt.id).length, 1);
+const renamed = clean.media + '.renamed';
+fs.renameSync(clean.media, renamed);
+assert.deepEqual(run(publish({ ...clean, media: renamed })), receipt);
+fs.renameSync(renamed, clean.media);
 fs.renameSync(clean.media, clean.media + '.hidden');
 assert.deepEqual(run(restore(clean)), receipt);
 assert.deepEqual(fs.readFileSync(clean.output), input);

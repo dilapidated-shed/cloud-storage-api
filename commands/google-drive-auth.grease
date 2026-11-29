@@ -47,6 +47,7 @@ usage:
   google-drive-auth begin CREDENTIAL_FILE REDIRECT_URI [--copy-tree]
   google-drive-auth complete CREDENTIAL_FILE < CALLBACK_URL
   google-drive-auth curl-config CREDENTIAL_FILE OUTPUT [--force-refresh]
+  google-drive-auth token-file CREDENTIAL_FILE OUTPUT [--force-refresh]
   google-drive-auth status CREDENTIAL_FILE
   google-drive-auth cancel CREDENTIAL_FILE
 
@@ -81,6 +82,8 @@ with that file on stdin. The authorization code never needs to be an argument.
 
 curl-config writes a private curl configuration containing a current bearer
 token. It refreshes automatically before expiry and never prints a token.
+token-file uses the same refresh path and writes a private token file for the
+D client. Keep this file in a private temporary directory.
 
 Environment:
   GOOGLE_DRIVE_AUTHORIZATION_HANDOFF
@@ -536,11 +539,11 @@ refresh_access_token() {
     rm -rf -- "$refresh_temporary"
 }
 
-write_curl_config() {
+write_access_config() {
     output_file=$1
     force_refresh=$2
     [ ! -e "$output_file" ] && [ ! -L "$output_file" ] ||
-        fail "curl configuration output already exists: $output_file"
+        fail "credential output already exists: $output_file"
     now=$(date +%s)
     usable=no
     if [ "$force_refresh" = no ] && [ -n "$access_token" ] && [ -n "$access_token_expires_at" ]; then
@@ -549,7 +552,11 @@ write_curl_config() {
     fi
     if [ "$usable" != yes ]; then refresh_access_token; fi
     umask 077
-    printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$output_file"
+    if [ "$action" = token-file ]; then
+        printf '%s\n' "$access_token" > "$output_file"
+    else
+        printf 'header = "Authorization: Bearer %s"\n' "$access_token" > "$output_file"
+    fi
     chmod 600 "$output_file"
 }
 
@@ -854,18 +861,18 @@ command_complete() {
     complete_cleanup
 }
 
-command_curl_config() {
+command_access_config() {
     [ "$#" -ge 2 ] && [ "$#" -le 3 ] ||
-        fail 'curl-config needs CREDENTIAL_FILE OUTPUT [--force-refresh]'
+        fail "$action needs CREDENTIAL_FILE OUTPUT [--force-refresh]"
     credential_file=$1
     output_file=$2
     force_refresh=no
     if [ "$#" -eq 3 ]; then
-        [ "$3" = --force-refresh ] || fail "unknown curl-config option: $3"
+        [ "$3" = --force-refresh ] || fail "unknown $action option: $3"
         force_refresh=yes
     fi
     credential_values
-    write_curl_config "$output_file" "$force_refresh"
+    write_access_config "$output_file" "$force_refresh"
 }
 
 command_status() {
@@ -922,7 +929,7 @@ case $action in
     authorize-android) command_authorize_android "$@" ;;
     begin) command_begin "$@" ;;
     complete) command_complete "$@" ;;
-    curl-config) command_curl_config "$@" ;;
+    curl-config|token-file) command_access_config "$@" ;;
     status) command_status "$@" ;;
     cancel) command_cancel "$@" ;;
     *) fail "unknown action: $action" ;;
