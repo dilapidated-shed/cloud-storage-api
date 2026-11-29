@@ -8,7 +8,10 @@ on:
       - commands/google-drive-auth.grease
       - commands/google-drive-zip-inventory.grease
       - commands/zip-central-directory.c
+      - commands/chatgpt-conversation-members.jq
       - tests/zip-central-directory.sh
+      - tests/chatgpt-export-discovery.py
+      - tests/live-find-chatgpt-export.sh
       - tests/google-drive-zip-inventory.sh
       - .github/workflows/google-drive-zip-range.yml
   push:
@@ -19,7 +22,10 @@ on:
       - commands/google-drive-auth.grease
       - commands/google-drive-zip-inventory.grease
       - commands/zip-central-directory.c
+      - commands/chatgpt-conversation-members.jq
       - tests/zip-central-directory.sh
+      - tests/chatgpt-export-discovery.py
+      - tests/live-find-chatgpt-export.sh
       - tests/google-drive-zip-inventory.sh
       - .github/workflows/google-drive-zip-range.yml
 
@@ -45,6 +51,7 @@ jobs:
           set -euo pipefail
           ZIP_CENTRAL_DIRECTORY_SOURCE="$PWD/commands/zip-central-directory.c" \
             sh tests/zip-central-directory.sh
+          python3 tests/chatgpt-export-discovery.py
 
       - name: State stage 1 evidence boundary
         shell: sh

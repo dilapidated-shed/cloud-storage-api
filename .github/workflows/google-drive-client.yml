@@ -18,6 +18,7 @@ on:
       - tests/google-drive-copy-tree.sh
       - tests/google-drive-download.sh
       - tests/live-takeout-extract.sh
+      - commands/chatgpt-conversation-members.jq
       - tests/live-find-chatgpt-export.sh
       - .github/actions/drive-live-oauth/**
       - .github/workflows/google-drive-client.yml
@@ -39,6 +40,7 @@ on:
       - tests/google-drive-copy-tree.sh
       - tests/google-drive-download.sh
       - tests/live-takeout-extract.sh
+      - commands/chatgpt-conversation-members.jq
       - tests/live-find-chatgpt-export.sh
       - .github/actions/drive-live-oauth/**
       - .github/workflows/google-drive-client.yml
@@ -289,7 +291,7 @@ jobs:
             0)
               ;;
             4)
-              printf '%s\n' 'SOURCE ABSENT: no actual ChatGPT/OpenAI export ZIP is present in this authorized Drive account; this does not invalidate the successful Takeout selective-extraction evidence.'
+              printf '%s\n' 'No supported conversation-member ZIP candidate in the completed Drive scan.'
               ;;
             *)
               exit "$status"
