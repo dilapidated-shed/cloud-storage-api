@@ -711,8 +711,11 @@ private void validate_archive_state(JSONValue state, string account) {
     }
 }
 
-private void publish_archive(string parent, string media, string state_file, string token) {
+private void publish_archive(string parent, string media, string state_file, string expected_sha256, string token) {
     auto source = open_source(media);
+    if (expected_sha256.length != 0 && source.sha256 != expected_sha256) {
+        fail("archive source does not match the expected SHA-256");
+    }
     auto account = authenticated_account(token);
     auto name = baseName(media);
     auto state = read_state(state_file);
@@ -732,7 +735,7 @@ private void publish_archive(string parent, string media, string state_file, str
         write_state(state_file, state);
     }
     validate_archive_state(state, account);
-    if (state["parent"].str != parent || state["name"].str != name ||
+    if (state["parent"].str != parent ||
         state["size"].str.to!ulong != source.size || state["sha256"].str != source.sha256) {
         fail("archive receipt does not match the requested parent and source");
     }
@@ -772,7 +775,7 @@ private void archive_command(string[] arguments) {
     auto publish = arguments[1] == "archive.put";
     for (size_t index = 2; index < arguments.length; index += 2) {
         auto key = arguments[index];
-        if (key != "--state" && (publish ? key != "--parent" && key != "--media" : key != "--output")) {
+        if (key != "--state" && (publish ? key != "--parent" && key != "--media" && key != "--sha256" : key != "--output")) {
             fail("unknown archive option: " ~ key);
         }
         if (index + 1 == arguments.length || key in options || arguments[index + 1].length == 0) {
@@ -781,7 +784,7 @@ private void archive_command(string[] arguments) {
         options[key] = arguments[index + 1];
     }
     auto state_file = options.get("--state", "");
-    if (state_file.length == 0 || (publish ? options.length != 3 : options.length != 2)) {
+    if (state_file.length == 0 || (publish ? "--parent" !in options || "--media" !in options : "--output" !in options)) {
         fail(publish ? "archive.put requires --state, --parent and --media" :
                        "archive.restore requires --state and --output");
     }
@@ -790,7 +793,7 @@ private void archive_command(string[] arguments) {
     auto lock = acquire_state_lock(state_file);
     scope(exit) close(lock);
     if (publish) {
-        publish_archive(options["--parent"], options["--media"], state_file, token);
+        publish_archive(options["--parent"], options["--media"], state_file, options.get("--sha256", ""), token);
     } else {
         auto state = read_state(state_file);
         if (state == JSONValue.init || state["version"].str.length == 0) {
@@ -808,7 +811,7 @@ private void usage() {
   google-drive-api-d methods
   google-drive-api-d surface
   google-drive-api-d METHOD [OPTIONS]
-  google-drive-api-d archive.put --parent ID --media FILE --state FILE
+  google-drive-api-d archive.put --parent ID --media FILE --state FILE [--sha256 EXPECTED]
   google-drive-api-d archive.restore --state FILE --output NEW_FILE
 
 METHOD is a pinned Google Drive v3 discovery method ID. The leading "drive."

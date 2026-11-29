@@ -81,6 +81,26 @@ source with its original owner until the separately restored archive can be
 opened by its reader. For the D client, supply a current access token through
 its documented access-token file or environment option.
 
+To save supplied ChatGPT originals in batches, place the completed ZIP or JSON
+files in a private inbox. Use an existing mode-0700 state directory and run
+the sync command from any current directory. All paths are absolute.
+
+```text
+GREASE /repo/commands/google-drive-archive-sync.grease GREASE DRIVE_D EXPORTS_ID INBOX STATE_DIR CREDENTIAL_FILE
+```
+
+Replace `GREASE` with your Grease OSH launcher and `DRIVE_D` with the built D
+client. `CREDENTIAL_FILE` can be omitted when the D client already has an
+access token. When supplied, the existing OAuth helper obtains a current
+token into a private temporary file. The OAuth principal needs access to
+create and read objects in `EXPORTS_ID`.
+
+Run the same command again after adding a new export. Receipts are named by
+the original SHA-256, so identical copies share a receipt even after a
+rename. A complete full export remains a separate immutable capture even
+when it contains conversations from earlier exports. Restore a specific
+capture with `archive.restore` and its own receipt.
+
 `commands/google-drive-auth.grease` implements the installed-application OAuth
 flow with PKCE, state validation, a random loopback callback port, private
 refresh-token storage, expiry handling, and automatic refresh. Authorization is
