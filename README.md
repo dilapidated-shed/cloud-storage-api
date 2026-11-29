@@ -56,6 +56,31 @@ the session URI before transferring content, and retains that record on failure.
 This keeps the large-upload boundary restartable rather than quietly treating a
 large body as an ordinary request.
 
+The D client binds resumable state to the authenticated account, exact
+request metadata and SHA-256 of the source. An older session file that lacks
+these fields needs manual reconciliation. A generic create with an expired
+session stops when its outcome is unknown.
+
+For a supplied archive file, use `google-drive-api-d archive.put --parent ID
+--media FILE --state FILE` with the opaque ID of a writable private My Drive
+folder. Use the same private state path when retrying that file. The client
+persists a provider-generated file ID before uploading so a lost response can
+be reconciled without creating another object. It accepts the result only
+after an independent, version-fenced read of the uploaded bytes. Preserve the
+mode-0600 state as the receipt. A nonempty version identifies a verified
+publication. Use absolute paths when running from an arbitrary directory.
+Locking covers concurrent calls that use the same local state file. Keep the
+state alongside the private capture and reuse it across retries. Use a
+different state for each intentionally new original.
+
+Use `google-drive-api-d archive.restore --state FILE --output NEW_FILE` with
+a credential for the same account. The command verifies the saved object,
+parent, version and SHA-256 before publishing the recovered bytes as a new
+local file. Both commands emit private receipt fields to stdout. Leave the
+source with its original owner until the separately restored archive can be
+opened by its reader. For the D client, supply a current access token through
+its documented access-token file or environment option.
+
 `commands/google-drive-auth.grease` implements the installed-application OAuth
 flow with PKCE, state validation, a random loopback callback port, private
 refresh-token storage, expiry handling, and automatic refresh. Authorization is
