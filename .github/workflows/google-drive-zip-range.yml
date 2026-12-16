@@ -15,7 +15,7 @@ on:
       - tests/google-drive-zip-inventory.sh
       - .github/workflows/google-drive-zip-range.yml
   push:
-    branches: [main]
+    branches: [cloud-storage-api]
     paths:
       - AGENTS.md
       - README.md

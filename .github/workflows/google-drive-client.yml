@@ -23,7 +23,7 @@ on:
       - .github/actions/drive-live-oauth/**
       - .github/workflows/google-drive-client.yml
   push:
-    branches: [main]
+    branches: [cloud-storage-api]
     paths:
       - AGENTS.md
       - README.md
