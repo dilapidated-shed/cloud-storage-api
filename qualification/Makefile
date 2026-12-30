@@ -45,6 +45,7 @@ guard: $(BINS)/source-guard
 tests: helpers
 	"$(BINS)/transfer-values"
 	"$(BINS)/callback-spans"
+	python3 "$(ROOT)/qualification/tests/resume-zip64.py" "$(BINS)/google-drive-download-state" "$(BINS)/zip-central-directory"
 	ICK="$(ICK)" ZIP_CENTRAL_DIRECTORY_SOURCE="$(ROOT)/commands/zip-central-directory.c" sh "$(ROOT)/tests/zip-central-directory.sh"
 	ICK="$(ICK)" ZIP_CENTRAL_DIRECTORY_SOURCE="$(REFERENCE_SOURCE)/commands/zip-central-directory.c" sh "$(ROOT)/tests/zip-central-directory.sh"
 
