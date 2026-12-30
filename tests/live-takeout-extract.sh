@@ -9,16 +9,14 @@ trap 'status=$?; printf "FAIL: live Takeout phase=%s line=%s status=%s\n" "$phas
 : "${TAKEOUT_FILE_ID:?set TAKEOUT_FILE_ID}"
 : "${TAKEOUT_SIZE:?set TAKEOUT_SIZE}"
 
-zip_helper=${ZIP_CENTRAL_DIRECTORY:-"${RUNNER_TEMP:-/tmp}/zip-central-directory"}
+zip_helper=${ZIP_CENTRAL_DIRECTORY:-"$PWD/_/test-bin/zip-central-directory"}
 temporary_root=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work="$temporary_root/takeout-live-extract"
 rm -rf "$work"
 mkdir -p "$work"
 
-phase=build-parser
-cc -std=c99 -Wall -Wextra -Werror -O2 \
-  commands/zip-central-directory.c \
-  -o "$zip_helper"
+phase=verify-parser
+test -x "$zip_helper"
 
 fetch_range() {
   local start=$1

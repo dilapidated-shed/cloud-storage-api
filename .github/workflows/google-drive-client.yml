@@ -144,6 +144,7 @@ jobs:
 
 
   live-drive-probe:
+    needs: icky-helpers
     name: Live Drive API probe
     environment: google-drive-live
     runs-on: ubuntu-24.04
@@ -158,6 +159,19 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Retrieve actual ICK-built helper binaries
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: icky-storage-helpers-${{ github.run_id }}
+          path: _/test-bin
+
+      - name: Check the ZIP parser against this checkout and its producer receipt
+        run: |
+          test "$(cat _/test-bin/consumer-commit.txt)" = "$(git rev-parse HEAD)"
+          sha256sum -c _/test-bin/source.sha256
+          (cd _/test-bin && sha256sum -c binaries.sha256)
+          chmod +x _/test-bin/zip-central-directory
 
       - name: Validate live credential inputs
         shell: bash
