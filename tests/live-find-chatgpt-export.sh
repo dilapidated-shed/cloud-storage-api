@@ -12,11 +12,9 @@ temporary_root=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work="$(mktemp -d "$temporary_root/chatgpt-export-discovery.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
-zip_helper="$work/zip-central-directory"
-phase=build-parser
-cc -std=c99 -Wall -Wextra -Werror -O2 \
-  "$project_root/commands/zip-central-directory.c" \
-  -o "$zip_helper"
+zip_helper=${ZIP_CENTRAL_DIRECTORY:-"$project_root/_/test-bin/zip-central-directory"}
+phase=verify-parser
+test -x "$zip_helper"
 
 fetch_range() {
   local file_id=$1
