@@ -60,6 +60,51 @@ the session URI before transferring content, and retains that record on failure.
 This keeps the large-upload boundary restartable rather than quietly treating a
 large body as an ordinary request.
 
+The D client binds resumable state to the authenticated account, exact
+request metadata and SHA-256 of the source. An older session file that lacks
+these fields needs manual reconciliation. A generic create with an expired
+session stops when its outcome is unknown.
+
+For a supplied archive file, use `google-drive-api-d archive.put --parent ID
+--media FILE --state FILE` with the opaque ID of a writable private My Drive
+folder. Use the same private state path when retrying that file. The client
+persists a provider-generated file ID before uploading so a lost response can
+be reconciled without creating another object. It accepts the result only
+after an independent, version-fenced read of the uploaded bytes. Preserve the
+mode-0600 state as the receipt. A nonempty version identifies a verified
+publication. Use absolute paths when running from an arbitrary directory.
+Locking covers concurrent calls that use the same local state file. Keep the
+state alongside the private capture and reuse it across retries. Use a
+different state for each intentionally new original.
+
+Use `google-drive-api-d archive.restore --state FILE --output NEW_FILE` with
+a credential for the same account. The command verifies the saved object,
+parent, version and SHA-256 before publishing the recovered bytes as a new
+local file. Both commands emit private receipt fields to stdout. Leave the
+source with its original owner until the separately restored archive can be
+opened by its reader. For the D client, supply a current access token through
+its documented access-token file or environment option.
+
+To save supplied ChatGPT originals in batches, place the completed ZIP or JSON
+files in a private inbox. Use an existing mode-0700 state directory and run
+the sync command from any current directory. All paths are absolute.
+
+```text
+GREASE /repo/commands/google-drive-archive-sync.grease GREASE DRIVE_D EXPORTS_ID INBOX STATE_DIR CREDENTIAL_FILE
+```
+
+Replace `GREASE` with your Grease OSH launcher and `DRIVE_D` with the built D
+client. `CREDENTIAL_FILE` can be omitted when the D client already has an
+access token. When supplied, the existing OAuth helper obtains a current
+token into a private temporary file. The OAuth principal needs access to
+create and read objects in `EXPORTS_ID`.
+
+Run the same command again after adding a new export. Receipts are named by
+the original SHA-256, so identical copies share a receipt even after a
+rename. A complete full export remains a separate immutable capture even
+when it contains conversations from earlier exports. Restore a specific
+capture with `archive.restore` and its own receipt.
+
 `commands/google-drive-auth.grease` implements the installed-application OAuth
 flow with PKCE, state validation, a random loopback callback port, private
 refresh-token storage, expiry handling, and automatic refresh. Authorization is

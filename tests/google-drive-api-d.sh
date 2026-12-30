@@ -112,11 +112,13 @@ assert_log '"content_range":"bytes 4-9/10","body":"567890"'
 
 printf '%s\n' 'stage: persisted resumable recovery' >&2
 resume=$temporary/resume.session
-cat > "$resume" <<EOF_SESSION
-{"method":"drive.files.create","path":"files","media":"$media","media_type":"application/octet-stream","media_size":10,"session_uri":"$base/session/RESUME"}
-EOF_SESSION
-chmod 600 "$resume"
-resume_output=$(run_client files.create \
+if run_client files.create --query fixture=restart --body "$metadata" \
+    --media "$media" --session-file "$resume" > "$temporary/interrupt.out" 2> "$temporary/interrupt.err"; then
+    printf '%s\n' 'interrupted upload reported success' >&2
+    exit 1
+fi
+test -s "$resume"
+resume_output=$(run_client files.create --query fixture=restart \
     --body "$metadata" \
     --media "$media" \
     --media-type application/octet-stream \
@@ -126,4 +128,6 @@ resume_output=$(run_client files.create \
 assert_log '"content_range":"bytes */10","body":""'
 
 grep -F 'SECRET_TOKEN_VALUE' "$log_file" >/dev/null
+node "$root/tests/google-drive-archive-d.mjs" "$binary" "$temporary" "$base" "$log_file"
+
 printf '%s\n' 'google-drive-api D contract passes'

@@ -1,0 +1,68 @@
+#!/usr/bin/env grease
+set -eu
+
+# Save original ChatGPT snapshots from an inbox with one durable receipt per digest.
+usage() {
+    printf '%s\n' 'usage: google-drive-archive-sync GREASE DRIVE_D PARENT_ID INBOX STATE_DIR [CREDENTIAL_FILE]'
+}
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 2
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = --help ]; then usage; exit 0; fi
+if [ "$#" -lt 5 ] || [ "$#" -gt 6 ]; then usage >&2; exit 2; fi
+grease=$1
+client=$2
+parent=$3
+inbox=$4
+state=$5
+credential=${6:-}
+
+case $grease in /*) ;; *) fail 'GREASE must be an absolute path' ;; esac
+case $client in /*) ;; *) fail 'DRIVE_D must be an absolute path' ;; esac
+case $inbox in /*) ;; *) fail 'INBOX must be an absolute path' ;; esac
+case $state in /*) ;; *) fail 'STATE_DIR must be an absolute path' ;; esac
+case $credential in ''|/*) ;; *) fail 'CREDENTIAL_FILE must be an absolute path' ;; esac
+case $parent in ''|*[!a-zA-Z0-9_-]*) fail 'PARENT_ID must be an opaque Drive folder ID' ;; esac
+[ -x "$grease" ] && [ -x "$client" ] || fail 'Grease and the Drive D client must be executable'
+[ -d "$inbox" ] && [ ! -L "$inbox" ] || fail 'INBOX must be an existing directory'
+[ -d "$state" ] && [ ! -L "$state" ] || fail 'STATE_DIR must be an existing private directory'
+state_permissions=$(stat -c '%u:%a' -- "$state")
+current_uid=$(id -u)
+[ "$state_permissions" = "$current_uid:700" ] || fail 'STATE_DIR must have mode 0700 and be owned by this user'
+
+umask 077
+token_dir=''
+cleanup() {
+    if [ -n "$token_dir" ]; then
+        rm -f -- "$token_dir/token"
+        rmdir -- "$token_dir"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+activate_credential() {
+    script_path=$(realpath -- "$0")
+    script_dir=$(dirname -- "$script_path")
+    token_dir=$(mktemp -d -- "$state/.token.XXXXXXXX")
+    "$grease" "$script_dir/google-drive-auth.grease" token-file "$credential" "$token_dir/token"
+    unset GOOGLE_ACCESS_TOKEN
+    GOOGLE_ACCESS_TOKEN_FILE=$token_dir/token
+    export GOOGLE_ACCESS_TOKEN_FILE
+}
+
+saved=0
+for source in "$inbox"/*.zip "$inbox"/*.json; do
+    [ -f "$source" ] && [ ! -L "$source" ] || continue
+    if [ -n "$credential" ] && [ "$saved" -eq 0 ]; then activate_credential; fi
+    # Read from stdin so unusual file names cannot affect digest parsing.
+    digest=$(sha256sum < "$source")
+    digest=${digest%% *}
+    "$client" archive.put --parent "$parent" --media "$source" \
+        --state "$state/$digest.receipt" --sha256 "$digest" >/dev/null
+    saved=$((saved + 1))
+done
+printf 'Verified on Drive: %d supplied file(s)\n' "$saved"

@@ -7,6 +7,7 @@ on:
       - 'commands/google-drive-v3-methods.tsv'
       - 'tests/google-drive-api-d.sh'
       - 'tests/google-drive-api-d-server.mjs'
+      - 'tests/google-drive-archive-d.mjs'
       - 'd/Makefile'
       - '.github/workflows/google-drive-api-d.yml'
   pull_request:
@@ -15,6 +16,7 @@ on:
       - 'commands/google-drive-v3-methods.tsv'
       - 'tests/google-drive-api-d.sh'
       - 'tests/google-drive-api-d-server.mjs'
+      - 'tests/google-drive-archive-d.mjs'
       - 'd/Makefile'
       - '.github/workflows/google-drive-api-d.yml'
 
@@ -29,5 +31,5 @@ jobs:
           sudo apt-get install -y ldc libcurl4-openssl-dev
       - name: Build
         run: make -C d
-      - name: Exercise thin Drive surface and resumable recovery
+      - name: Exercise Drive methods, resumable recovery, and verified archive restore
         run: make -C d test

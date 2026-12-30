@@ -6,15 +6,16 @@ trap 'status=$?; printf "FAIL: ChatGPT export discovery phase=%s line=%s status=
 
 : "${DRIVE_CURL_CONFIG:?set DRIVE_CURL_CONFIG to a private curl config}"
 
+umask 077
+project_root="$(dirname -- "$(dirname -- "$(realpath -- "$0")")")"
 temporary_root=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
-work="$temporary_root/chatgpt-export-discovery"
-rm -rf "$work"
-mkdir -p "$work"
+work="$(mktemp -d "$temporary_root/chatgpt-export-discovery.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
 
 zip_helper="$work/zip-central-directory"
 phase=build-parser
 cc -std=c99 -Wall -Wextra -Werror -O2 \
-  commands/zip-central-directory.c \
+  "$project_root/commands/zip-central-directory.c" \
   -o "$zip_helper"
 
 fetch_range() {
@@ -39,11 +40,11 @@ fetch_range() {
       --output "$output" \
       --write-out '%{http_code}' \
       "https://www.googleapis.com/drive/v3/files/$file_id?alt=media&supportsAllDrives=true"
-  )"
+  )" || return 1
 
-  test "$status" = 206
+  test "$status" = 206 || return 1
   tr -d '\r' < "$headers" |
-    grep -Fxi "Content-Range: bytes $start-$end/$file_size" >/dev/null
+    grep -Fxi "Content-Range: bytes $start-$end/$file_size" >/dev/null || return 1
   test "$(wc -c < "$output" | tr -d '[:space:]')" = "$length"
 }
 
@@ -130,7 +131,7 @@ while :; do
     --data-urlencode 'corpora=user' \
     --data-urlencode 'supportsAllDrives=true' \
     --data-urlencode 'includeItemsFromAllDrives=true' \
-    --data-urlencode 'fields=nextPageToken,files(id,size,createdTime,modifiedTime,capabilities(canDownload))' \
+    --data-urlencode 'fields=incompleteSearch,nextPageToken,files(id,size,capabilities(canDownload))' \
     --output "$response" \
     --write-out '%{http_code}'
   if test -n "$page_token"; then
@@ -139,13 +140,17 @@ while :; do
 
   status="$(curl "$@" 'https://www.googleapis.com/drive/v3/files')"
   test "$status" = 200
+  if ! jq -e '.incompleteSearch != true and (.files | type) == "array"' "$response" >/dev/null; then
+    printf '%s\n' 'INCOMPLETE: Drive did not return a complete candidate listing.' >&2
+    exit 6
+  fi
 
   jq -c '
     .files[]
     | select(.capabilities.canDownload == true)
     | select(.size != null)
     | select((.size | tonumber) >= 4)
-    | {id,size,createdTime,modifiedTime}
+    | {id,size}
   ' "$response" >> "$stored_file"
 
   page_token="$(jq -r '.nextPageToken // ""' "$response")"
@@ -157,29 +162,16 @@ printf 'drive_stored_file_count=%s\n' "$stored_count"
 
 phase=probe-zip-magic
 probed=0
+prefix_unavailable=0
 while IFS= read -r candidate; do
   probed=$((probed + 1))
   file_id="$(printf '%s' "$candidate" | jq -r '.id')"
   file_size="$(printf '%s' "$candidate" | jq -r '.size')"
   prefix="$work/prefix-$probed.bin"
-  headers="$prefix.headers"
-
-  status="$(
-    curl \
-      --config "$DRIVE_CURL_CONFIG" \
-      --silent \
-      --show-error \
-      --request GET \
-      --header 'Range: bytes=0-3' \
-      --dump-header "$headers" \
-      --max-filesize 4 \
-      --output "$prefix" \
-      --write-out '%{http_code}' \
-      "https://www.googleapis.com/drive/v3/files/$file_id?alt=media&supportsAllDrives=true"
-  )" || continue
-
-  test "$status" = 206 || continue
-  test "$(wc -c < "$prefix" | tr -d '[:space:]')" = 4 || continue
+  if ! fetch_range "$file_id" "$file_size" 0 3 4 "$prefix"; then
+    prefix_unavailable=$((prefix_unavailable + 1))
+    continue
+  fi
 
   magic="$(od -An -tx1 -v "$prefix" | tr -d '[:space:]')"
   case "$magic" in
@@ -192,98 +184,72 @@ done < "$stored_file"
 candidate_count="$(wc -l < "$candidate_file" | tr -d '[:space:]')"
 printf 'drive_files_magic_probed=%s\n' "$probed"
 printf 'drive_zip_magic_candidate_count=%s\n' "$candidate_count"
-test "$candidate_count" -gt 0
+printf 'drive_file_prefix_unavailable=%s\n' "$prefix_unavailable"
 
 phase=scan-zip-central-directories
 match_file="$work/matches.ndjson"
 : > "$match_file"
 scanned=0
 valid_zip_count=0
+unread_zip_count=0
 match_count=0
 
 while IFS= read -r candidate; do
   scanned=$((scanned + 1))
   file_id="$(printf '%s' "$candidate" | jq -r '.id')"
   file_size="$(printf '%s' "$candidate" | jq -r '.size')"
-  modified_time="$(printf '%s' "$candidate" | jq -r '.modifiedTime // ""')"
   candidate_dir="$work/candidate-$scanned"
 
   if ! inventory_zip "$file_id" "$file_size" "$candidate_dir"; then
+    unread_zip_count=$((unread_zip_count + 1))
     continue
   fi
   valid_zip_count=$((valid_zip_count + 1))
 
-  jq -c '
-    . as $member
-    | (.path | split("/") | last) as $base
-    | select(
-        $base == "conversations.json" or
-        $base == "chat.html" or
-        $base == "user.json" or
-        $base == "message_feedback.json" or
-        $base == "shared_conversations.json"
-      )
-  ' "$candidate_dir/members.ndjson" > "$candidate_dir/core.ndjson"
+  jq -c -f "$project_root/commands/chatgpt-conversation-members.jq" \
+    "$candidate_dir/members.ndjson" > "$candidate_dir/conversation-members.ndjson"
 
-  conversations_count="$(
-    jq -s '[.[] | select((.path | split("/") | last) == "conversations.json")] | length'       "$candidate_dir/core.ndjson"
-  )"
-  chat_count="$(
-    jq -s '[.[] | select((.path | split("/") | last) == "chat.html")] | length'       "$candidate_dir/core.ndjson"
-  )"
-  user_count="$(
-    jq -s '[.[] | select((.path | split("/") | last) == "user.json")] | length'       "$candidate_dir/core.ndjson"
-  )"
-
-  if test "$conversations_count" -eq 1 &&
-     { test "$chat_count" -eq 1 || test "$user_count" -eq 1; }
-  then
+  if test -s "$candidate_dir/conversation-members.ndjson"; then
     match_count=$((match_count + 1))
     jq -cn \
       --arg id "$file_id" \
       --arg size "$file_size" \
-      --arg modified "$modified_time" \
       --arg directory "$candidate_dir" \
-      '{id:$id,size:$size,modified_time:$modified,directory:$directory}' \
+      '{id:$id,size:$size,directory:$directory}' \
       >> "$match_file"
   fi
 done < "$candidate_file"
 
 printf 'drive_zip_candidates_scanned=%s\n' "$scanned"
 printf 'valid_zip_inventories=%s\n' "$valid_zip_count"
-printf 'chatgpt_export_matches=%s\n' "$match_count"
+printf 'drive_zip_inventory_unavailable=%s\n' "$unread_zip_count"
+printf 'drive_chatgpt_candidate_count=%s\n' "$match_count"
 
-test "$match_count" -gt 0 || {
-  printf '%s\n' 'FAIL: no Drive ZIP has the standard ChatGPT export signature (conversations.json plus chat.html or user.json).' >&2
+if test "$match_count" -eq 0; then
+  if test "$prefix_unavailable" -ne 0 || test "$unread_zip_count" -ne 0; then
+    printf '%s\n' 'INCOMPLETE: Drive discovery could not read every candidate.' >&2
+    exit 6
+  fi
+  printf '%s\n' 'No conversation-member ZIP candidate in the completed Drive scan.' >&2
   exit 4
-}
+fi
 
 if test "$match_count" -ne 1; then
-  printf '%s\n' 'FAIL: multiple Drive ZIPs have a ChatGPT export signature; refusing to choose silently.' >&2
-  jq -c '{id,size,modified_time}' "$match_file"
+  printf '%s\n' 'AMBIGUOUS: multiple Drive ZIPs contain supported conversation member names.' >&2
   exit 5
 fi
 
 match="$(sed -n '1p' "$match_file")"
 target_id="$(printf '%s' "$match" | jq -r '.id')"
 target_size="$(printf '%s' "$match" | jq -r '.size')"
-target_modified="$(printf '%s' "$match" | jq -r '.modified_time')"
 target_dir="$(printf '%s' "$match" | jq -r '.directory')"
-
-printf 'chatgpt_export_file_id=%s\n' "$target_id"
-printf 'chatgpt_export_size=%s\n' "$target_size"
-printf 'chatgpt_export_modified_time=%s\n' "$target_modified"
-
-jq -c '
-  {path,compressed_size,uncompressed_size,compression_method,crc32,general_purpose_flags,local_header_offset}
-' "$target_dir/core.ndjson"
+printf 'conversation_member_count=%s\n' "$(wc -l < "$target_dir/conversation-members.ndjson")"
 
 phase=select-conversations
+# Demonstrate one bounded-range read. The offline importer verifies every
+# supported conversation member when the complete original is restored.
 conversations_member="$work/conversations-member.json"
-jq -c '
-  select((.path | split("/") | last) == "conversations.json")
-' "$target_dir/core.ndjson" > "$conversations_member"
-test "$(wc -l < "$conversations_member" | tr -d '[:space:]')" = 1
+sed -n '1p' "$target_dir/conversation-members.ndjson" > "$conversations_member"
 
 offset="$(jq -r '.local_header_offset' "$conversations_member")"
 compressed_size="$(jq -r '.compressed_size' "$conversations_member")"
@@ -389,16 +355,20 @@ if written != expected_size:
 if actual_crc.lower() != expected_crc.lower():
     raise SystemExit(f'CRC mismatch: {actual_crc} != {expected_crc}')
 
-print(f'uncompressed_size={written}')
-print(f'crc32={actual_crc}')
+print(f'verified_member_bytes={written}')
 PY
 
 phase=verify-conversations-json
-jq -e 'type == "array"' "$work/conversations.json" >/dev/null
-conversation_count="$(jq 'length' "$work/conversations.json")"
-output_sha256="$(sha256sum "$work/conversations.json" | awk '{print $1}')"
+if ! conversation_count="$(jq -er '
+  if type == "array" then length
+  elif type == "object" and (.conversations | type) == "array" then .conversations | length
+  elif type == "object" and (.mapping | type) == "object" then 1
+  else error("unsupported conversation member shape")
+  end
+' "$work/conversations.json" 2>/dev/null)"; then
+  printf '%s\n' 'FAIL: selected member does not have a supported conversation JSON shape.' >&2
+  exit 1
+fi
 
-printf 'conversation_count=%s\n' "$conversation_count"
-printf 'conversations_sha256=%s\n' "$output_sha256"
-printf '%s\n' 'PASS: actual ChatGPT export located in Drive and conversations.json selectively unzipped by bounded remote ranges, with size, CRC32, JSON shape, and SHA-256 verified.'
-printf '%s\n' 'NOTE: private conversations.json stayed only on the ephemeral runner and was not published.'
+printf 'sample_member_conversation_count=%s\n' "$conversation_count"
+printf '%s\n' 'PASS: one conversation member selectively restored by Drive ranges and checked for size, CRC32, and JSON shape.'
